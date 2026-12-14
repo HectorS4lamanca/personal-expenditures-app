@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f5132">
+  <title>Personal Expenditures Search</title>
+
+  <!-- Ionic loaded locally (no CDN) -->
+  <link rel="stylesheet" href="vendor/ionic/css/ionic.bundle.css">
+  <script type="module" src="vendor/ionic/dist/ionic/ionic.esm.js"></script>
+
+  <style>
+    :root {
+      --ion-color-primary: #0f766e;
+      --ion-color-primary-rgb: 15, 118, 110;
+      --ion-color-primary-contrast: #ffffff;
+      --ion-color-primary-shade: #0d685f;
+      --ion-color-primary-tint: #27847c;
+      --ion-background-color: #f1f5f4;
+      --ion-font-family: Roboto, -apple-system, "Segoe UI", Arial, sans-serif;
+    }
+    ion-toolbar { --background: linear-gradient(135deg, #0f5132 0%, #0f766e 100%); --color: #fff; }
+    .wrap { max-width: 600px; margin: 0 auto; }
+    .intro { color: #475569; margin: 4px 4px 16px; font-size: 0.95rem; }
+
+    .search-card { margin: 0 0 16px; border-radius: 18px; box-shadow: 0 4px 16px rgba(15, 81, 50, 0.08); }
+    .search-card ion-card-content { padding: 16px; }
+    .keyword-input { --border-radius: 12px; --highlight-color-focused: #0f766e; font-size: 1rem; }
+    .search-btn { margin: 12px 0 0; height: 48px; --border-radius: 12px; font-weight: 700; text-transform: none; letter-spacing: 0; }
+    .hint { font-size: 0.8rem; color: #64748b; margin: 10px 2px 0; }
+
+    .summary {
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      background: #e6f4f1; color: #0f5132; border-radius: 14px; padding: 12px 14px; margin: 0 0 12px;
+      font-size: 0.95rem;
+    }
+    .summary strong { font-size: 1.05rem; }
+
+    .record { margin: 0 0 12px; border-radius: 16px; box-shadow: 0 3px 12px rgba(15, 23, 42, 0.06); }
+    .record ion-card-header { padding: 14px 16px 4px; }
+    .record ion-card-title { font-size: 1.05rem; font-weight: 700; color: #0f172a; line-height: 1.3; }
+    .record ion-card-subtitle { text-transform: none; letter-spacing: 0; font-size: 0.85rem; color: #64748b; margin-top: 4px; }
+    .record ion-card-content { padding: 6px 16px 14px; }
+    .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .amount { font-size: 1.25rem; font-weight: 700; color: #0f766e; }
+    .meta { display: flex; gap: 6px; flex-wrap: wrap; }
+    .meta ion-chip { margin: 0; height: 28px; font-size: 0.8rem; }
+    mark { background: #fde68a; color: inherit; border-radius: 4px; padding: 0 2px; }
+
+    .empty { text-align: center; padding: 28px 16px; background: #fff; border-radius: 18px; box-shadow: 0 3px 12px rgba(15, 23, 42, 0.06); }
+    .empty ion-icon { font-size: 52px; color: #94a3b8; }
+    .empty h2 { font-size: 1.2rem; margin: 8px 0 4px; color: #0f172a; }
+    .empty p { margin: 0; color: #64748b; }
+    .error { background: #fef2f2; border: 1px solid #fecaca; }
+    .error ion-icon { color: #dc2626; }
+
+    .loading { display: flex; align-items: center; justify-content: center; gap: 10px; color: #475569; padding: 24px; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <ion-app>
+    <ion-header>
+      <ion-toolbar>
+        <ion-title>Personal Expenditures</ion-title>
+      </ion-toolbar>
+    </ion-header>
+
+    <ion-content class="ion-padding">
+      <div class="wrap">
+        <p class="intro">Search your spending records by typing part of a word from the description.</p>
+
+        <!-- Search form: keyword input + Search button -->
+        <ion-card class="search-card">
+          <ion-card-content>
+            <form id="searchForm" autocomplete="off">
+              <ion-input id="keyword" name="keyword" class="keyword-input"
+                         label="Keyword" label-placement="floating" fill="outline"
+                         placeholder="e.g. coff, book, bus" clear-input="true"
+                         enterkeyhint="search"></ion-input>
+              <ion-button id="searchBtn" type="submit" expand="block" class="search-btn">
+                <ion-icon slot="start" name="search"></ion-icon>
+                Search
+              </ion-button>
+              <p class="hint">Matches any description that contains your keyword.</p>
+            </form>
+          </ion-card-content>
+        </ion-card>
+
+        <!-- Results area -->
+        <div id="results" aria-live="polite"></div>
+
+      </div>
+    </ion-content>
+  </ion-app>
+
+  <script>
+    // search.php is two folders up from this page:
+    // http://localhost/personal-expenditures-app/app/www/index.html
+    // http://localhost/personal-expenditures-app/server/search.php
+    var SEARCH_URL = "../../server/search.php";
+
+    // Escape text before putting it in HTML
+    function esc(s) {
+      return String(s).replace(/[&<>"']/g, function (c) {
+        return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+      });
+    }
+
+    // Highlight the keyword inside the description
+    function highlight(text, keyword) {
+      var i = text.toLowerCase().indexOf(keyword.toLowerCase());
+      if (i < 0) return esc(text);
+      return esc(text.slice(0, i)) + "<mark>" + esc(text.slice(i, i + keyword.length)) + "</mark>" +
+             esc(text.slice(i + keyword.length));
+    }
+
+    function formatDate(iso) {
+      var months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+      var p = iso.split("-");
+      return parseInt(p[2], 10) + " " + months[parseInt(p[1], 10) - 1] + " " + p[0];
+    }
+
+    function showMessage(icon, title, text, isError) {
+      document.getElementById("results").innerHTML =
+        '<div class="empty' + (isError ? ' error' : '') + '">' +
+        '<ion-icon name="' + icon + '"></ion-icon>' +
+        '<h2>' + esc(title) + '</h2><p>' + esc(text) + '</p></div>';
+    }
+
+    function showRecords(data) {
+      if (!data.records || data.records.length === 0) {
+        showMessage("search-outline", "No records found",
+          'No expenditure description contains "' + data.keyword + '".', false);
+        return;
+      }
+      var total = 0;
+      var html = '<div class="summary"><span><strong>' + data.count + '</strong> record' +
+                 (data.count === 1 ? '' : 's') + ' match "' + esc(data.keyword) + '"</span>';
+      var cards = data.records.map(function (r) {
+        total += parseFloat(r.amount);
+        return '<ion-card class="record">' +
+          '<ion-card-header>' +
+            '<ion-card-title>' + highlight(r.description, data.keyword) + '</ion-card-title>' +
+            '<ion-card-subtitle>#' + esc(r.expense_id) + ' &middot; ' + formatDate(r.expense_date) + '</ion-card-subtitle>' +
+          '</ion-card-header>' +
+          '<ion-card-content><div class="row">' +
+            '<span class="amount">RM ' + parseFloat(r.amount).toFixed(2) + '</span>' +
+            '<div class="meta">' +
+              '<ion-chip color="primary"><ion-label>' + esc(r.category) + '</ion-label></ion-chip>' +
+              '<ion-chip outline="true"><ion-label>' + esc(r.payment_method) + '</ion-label></ion-chip>' +
+            '</div>' +
+          '</div></ion-card-content></ion-card>';
+      }).join("");
+      html += '<span>Total <strong>RM ' + total.toFixed(2) + '</strong></span></div>';
+      document.getElementById("results").innerHTML = html + cards;
+    }
+
+    var busy = false;
+    function search() {
+      var keyword = (document.getElementById("keyword").value || "").trim();
+      if (!keyword) {
+        showMessage("create-outline", "Enter a keyword", "Type part of a word, for example \"coff\".", false);
+        return;
+      }
+      if (busy) return;
+      busy = true;
+      document.getElementById("searchBtn").disabled = true;
+      document.getElementById("results").innerHTML =
+        '<div class="loading"><ion-spinner name="crescent"></ion-spinner> Searching&hellip;</div>';
+
+      // Send the keyword as FormData in the body of a POST request
+      var formData = new FormData();
+      formData.append("keyword", keyword);
+
+      fetch(SEARCH_URL, { method: "POST", body: formData })
+        .then(function (response) {
+          return response.json().then(function (data) {
+            if (!response.ok || !data.success) {
+              throw new Error(data.message || ("Server error (HTTP " + response.status + ")"));
+            }
+            return data;
+          });
+        })
+        .then(function (data) {
+          showRecords(data);
+        })
+        .catch(function (err) {
+          var msg = (err && err.message && err.message.indexOf("fetch") < 0 && err.message.indexOf("JSON") < 0)
+            ? err.message
+            : "Couldn't reach search.php. Check that XAMPP (Apache + MySQL) is running and the page is opened through http://localhost/.";
+          showMessage("alert-circle-outline", "Search failed", msg, true);
+        })
+        .then(function () {
+          busy = false;
+          document.getElementById("searchBtn").disabled = false;
+        });
+    }
+
+    document.getElementById("searchForm").addEventListener("submit", function (e) {
+      e.preventDefault();
+      search();
+    });
+    document.getElementById("keyword").addEventListener("keydown", function (e) {
+      if (e.key === "Enter") { e.preventDefault(); search(); }
+    });
+
+  </script>
+</body>
+</html>
